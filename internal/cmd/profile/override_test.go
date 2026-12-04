@@ -87,15 +87,21 @@ func captureStdout(t *testing.T, fn func()) string {
 	return buf.String()
 }
 
-// newProfileCommand isolates mutable proxy flag state between simulated CLI invocations.
+// newProfileCommand isolates mutable flag state between simulated CLI invocations.
 func newProfileCommand() *cli.Command {
 	proxyAuthCommandFlag := *flagProxyAuthCommand
 	proxyAuthTokenFileFlag := *flagProxyAuthTokenFile
+	credentialStoreFlag := *flagCredentialStore
 
 	parent := Command()
 	for _, subcommand := range parent.Commands {
 		if subcommand.Name != "login" {
 			continue
+		}
+		for i, flag := range subcommand.Flags {
+			if flag == flagCredentialStore {
+				subcommand.Flags[i] = &credentialStoreFlag
+			}
 		}
 		for _, group := range subcommand.MutuallyExclusiveFlags {
 			for _, flags := range group.Flags {

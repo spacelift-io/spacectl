@@ -35,6 +35,7 @@ func loginCommand() *cli.Command {
 			flagBindPort,
 			flagEndpoint,
 			flagNoBrowser,
+			flagCredentialStore,
 		},
 		MutuallyExclusiveFlags: []cli.MutuallyExclusiveFlags{
 			{
@@ -54,6 +55,17 @@ func loginAction(ctx context.Context, cliCmd *cli.Command) error {
 		storedCredentials session.StoredCredentials
 		configFile        string
 	)
+
+	// Both checks run before any prompt or browser round trip, so that a login the credential
+	// store would reject fails before the user authenticates.
+	credentialStore, err := manager.ResolveCredentialStore(profileAlias, session.CredentialStore(cliCmd.String(flagCredentialStore.Name)))
+	if err != nil {
+		return err
+	}
+	if err := manager.ProbeCredentialStore(profileAlias, credentialStore); err != nil {
+		return err
+	}
+	storedCredentials.CredentialStore = credentialStore
 
 	if proxyAuthTokenFile := cliCmd.String(flagProxyAuthTokenFile.Name); cliCmd.IsSet(flagProxyAuthTokenFile.Name) {
 		storedCredentials.ProxyAuth = &session.ProxyAuthConfig{TokenFile: proxyAuthTokenFile}

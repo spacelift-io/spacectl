@@ -105,6 +105,22 @@ var flagProxyAuthTokenFile = &cli.StringFlag{
 	},
 }
 
+var flagCredentialStore = &cli.StringFlag{
+	Name: "credential-store",
+	Usage: fmt.Sprintf("[Optional] where to keep the profile's secret: %s (default: the store the profile already uses, then defaultCredentialStore in config.json, then %s)",
+		joinCredentialStores(), session.CredentialStoreFile),
+	Required: false,
+	Sources:  cli.EnvVars(session.EnvSpacectlCredentialStore),
+}
+
+func joinCredentialStores() string {
+	var names []string
+	for _, store := range session.CredentialStores() {
+		names = append(names, string(store))
+	}
+	return strings.Join(names, ", ")
+}
+
 const (
 	usageViewCSVTimeFormat   = "2006-01-02"
 	usageViewCSVDefaultRange = time.Duration(-1*30*24) * time.Hour
