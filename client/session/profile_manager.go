@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,10 @@ var invalidProfileAliases = []string{"/", "\\", "current", ".", ".."}
 
 // configuration is used to serialise the spacectl configuration to file.
 type configuration struct {
+	// DefaultCredentialStore is the credential store a login uses for a new
+	// profile when neither the flag nor the environment names one.
+	DefaultCredentialStore CredentialStore `json:"defaultCredentialStore,omitempty"`
+
 	// CurrentProfileAlias contains the alias of the currently selected profile.
 	CurrentProfileAlias string `json:"currentProfileAlias,omitempty"`
 
@@ -57,6 +62,11 @@ type ProfileManager struct {
 
 	// The spacectl configuration.
 	Configuration *configuration
+
+	// Warnings receives a line for each problem that did not stop an operation,
+	// such as a secret that may remain in a credential store. Nil means
+	// os.Stderr.
+	Warnings io.Writer
 
 	// The alias of the profile selected via SPACELIFT_PROFILE, if any. It takes
 	// precedence over the selected profile stored in the configuration, but is
@@ -188,12 +198,44 @@ func (m *ProfileManager) Select(profileAlias string) error {
 // profile named by SPACELIFT_PROFILE. Re-authenticating that profile - what `spacectl profile
 // login` with no alias does - must not turn a per-shell choice into the stored selection.
 // A brand new profile is still selected, so logging in for the first time behaves as before.
+//
+// The secret goes where profile.Credentials.CredentialStore says. The order is always the new
+// place, then the configuration file, then the old place. A failure part-way leaves at worst an
+// entry that no profile refers to, never a profile whose secret is gone.
 func (m *ProfileManager) Create(profile *Profile) error {
 	if err := validateProfile(profile); err != nil {
 		return err
 	}
 
-	_, alreadyExists := m.Configuration.Profiles[profile.Alias]
+	creds := profile.Credentials
+	secret := *creds.secretField()
+	previous, alreadyExists := m.Configuration.Profiles[profile.Alias]
+	oldAt := persistedPlacement(previous)
+
+	newAt, err := creds.placement(profile.Alias)
+	if err != nil {
+		return err
+	}
+
+	var store secretStore
+	switch {
+	case newAt.inline():
+		if !oldAt.inline() && secret == "" {
+			return fmt.Errorf("moving profile '%s' to the %s credential store needs its credentials - run `spacectl profile login --credential-store %s %s`",
+				profile.Alias, CredentialStoreFile, CredentialStoreFile, profile.Alias)
+		}
+	case secret != "":
+		if store, err = newAt.store.open(m.configDir()); err != nil {
+			return err
+		}
+		if err := store.set(newAt.id, secret); err != nil {
+			return storeError(profile.Alias, newAt.store, secret, err)
+		}
+	case newAt != oldAt:
+		return fmt.Errorf("no credentials to keep in the %s credential store for profile '%s'", newAt.store, profile.Alias)
+	}
+
+	previousCurrent := m.Configuration.CurrentProfileAlias
 	reauthenticatingOverride := m.profileOverride == profile.Alias && alreadyExists
 
 	m.Configuration.Profiles[profile.Alias] = profile
@@ -201,11 +243,33 @@ func (m *ProfileManager) Create(profile *Profile) error {
 		m.Configuration.CurrentProfileAlias = profile.Alias
 	}
 
-	return m.writeConfigurationToFile()
+	if err := m.writeConfigurationToFile(); err != nil {
+		m.Configuration.CurrentProfileAlias = previousCurrent
+		if alreadyExists {
+			m.Configuration.Profiles[profile.Alias] = previous
+		} else {
+			delete(m.Configuration.Profiles, profile.Alias)
+		}
+		// An entry the profile already used is left alone: it holds the new,
+		// validated secret, and the profile on disk still points at it.
+		if store != nil && newAt != oldAt {
+			m.forget(profile.Alias, newAt)
+		}
+		return err
+	}
+
+	creds.profile = &profileBinding{alias: profile.Alias, configDir: m.configDir(), persisted: newAt}
+
+	if !oldAt.inline() && oldAt != newAt {
+		m.forget(profile.Alias, oldAt)
+	}
+
+	return nil
 }
 
 // Delete removes the profile with the specified alias, and un-selects it as the current profile
-// if it was selected.
+// if it was selected. A secret kept outside the configuration is removed too. If that fails, the
+// profile is still deleted and a warning that names the remaining entry goes to Warnings.
 func (m *ProfileManager) Delete(profileAlias string) error {
 	if profileAlias == "" {
 		return errors.New("a profile alias must be specified")
@@ -222,7 +286,63 @@ func (m *ProfileManager) Delete(profileAlias string) error {
 	}
 
 	delete(m.Configuration.Profiles, profileAlias)
-	return m.writeConfigurationToFile()
+	if err := m.writeConfigurationToFile(); err != nil {
+		return err
+	}
+
+	if at := persistedPlacement(profile); !at.inline() {
+		m.forget(profileAlias, at)
+	}
+
+	return nil
+}
+
+// ResolveCredentialStore decides which credential store a login to profileAlias uses. requested
+// is the store the user asked for on this invocation, or empty. The first of these that is set
+// wins: requested, the store the profile already uses, defaultCredentialStore from the
+// configuration, file. An unknown value is an error only when it is the one that wins.
+func (m *ProfileManager) ResolveCredentialStore(profileAlias string, requested CredentialStore) (CredentialStore, error) {
+	store, source := m.Configuration.DefaultCredentialStore, fmt.Sprintf("defaultCredentialStore in '%s'", m.ConfigurationFile)
+	if existing := m.Configuration.Profiles[profileAlias]; existing != nil && existing.Credentials != nil {
+		store, source = existing.Credentials.Store(), fmt.Sprintf("profile '%s'", profileAlias)
+	}
+	if requested != "" {
+		store, source = requested, "--credential-store or "+EnvSpacectlCredentialStore
+	}
+
+	if err := store.validate(); err != nil {
+		return "", fmt.Errorf("%s: %w", source, err)
+	}
+	if store.isFile() {
+		return CredentialStoreFile, nil
+	}
+	return store, nil
+}
+
+// ProbeCredentialStore reports whether store can be reached, so that a login can fail before the
+// user authenticates instead of after. It reads the profile's entry and treats a missing one as
+// success.
+func (m *ProfileManager) ProbeCredentialStore(profileAlias string, store CredentialStore) error {
+	if store.isFile() {
+		return nil
+	}
+
+	external, err := store.open(m.configDir())
+	if err != nil {
+		return err
+	}
+
+	// A new profile has no endpoint yet. Any account answers the question.
+	id := secretID{Alias: profileAlias}
+	if existing := m.Configuration.Profiles[profileAlias]; existing != nil && existing.Credentials != nil {
+		id, _ = existing.Credentials.secretID(profileAlias)
+	}
+
+	if _, err := external.get(id); err != nil && !errors.Is(err, errSecretNotFound) {
+		return fmt.Errorf("the %s credential store is not available: %w - to keep the credentials in '%s', log in with --credential-store %s",
+			store, err, m.ConfigurationFile, CredentialStoreFile)
+	}
+	return nil
 }
 
 // GetAll returns all the currently stored profiles, returning an empty slice if no profiles exist.
@@ -276,7 +396,7 @@ func validateProfile(profile *Profile) error {
 }
 
 func validateGitHubCredentials(profile *Profile) error {
-	if profile.Credentials.AccessToken == "" {
+	if missingInlineSecret(profile.Credentials) {
 		return errors.New("'AccessToken' must be provided for GitHub token credentials")
 	}
 
@@ -288,11 +408,59 @@ func validateAPIKeyCredentials(profile *Profile) error {
 		return errors.New("'KeyID' must be provided for API Key credentials")
 	}
 
-	if profile.Credentials.KeySecret == "" {
+	if missingInlineSecret(profile.Credentials) {
 		return errors.New("'KeySecret' must be provided for API Key credentials")
 	}
 
 	return nil
+}
+
+// missingInlineSecret reports whether credentials that keep their secret in the configuration
+// have none. For any other credential store, Create decides whether a secret is needed.
+func missingInlineSecret(creds *StoredCredentials) bool {
+	return creds.CredentialStore.isFile() && *creds.secretField() == ""
+}
+
+func persistedPlacement(profile *Profile) placement {
+	if profile == nil || profile.Credentials == nil || profile.Credentials.profile == nil {
+		return placement{}
+	}
+	return profile.Credentials.profile.persisted
+}
+
+func storeError(alias string, store CredentialStore, secret string, err error) error {
+	if errors.Is(err, errSecretTooBig) {
+		return fmt.Errorf("the credentials of profile '%s' are too large (%d bytes) for the %s credential store on this platform - log in with --credential-store %s",
+			alias, len(secret), store, CredentialStoreFile)
+	}
+	return fmt.Errorf("could not keep the credentials of profile '%s' in the %s credential store: %w - log in with --credential-store %s to keep them in the configuration file",
+		alias, store, err, CredentialStoreFile)
+}
+
+func (m *ProfileManager) configDir() string {
+	return filepath.Dir(m.ConfigurationFile)
+}
+
+// forget removes the secret at a placement that no profile uses any more. Failing to is not an
+// error, or a profile could never be removed from a machine whose credential store has stopped
+// working.
+func (m *ProfileManager) forget(alias string, at placement) {
+	remaining := "An entry may remain."
+	store, err := at.store.open(m.configDir())
+	if err == nil {
+		remaining = fmt.Sprintf("An entry may remain: %s.", store.describe(at.id))
+		err = store.remove(at.id)
+	}
+	if err == nil {
+		return
+	}
+
+	var warnings io.Writer = os.Stderr
+	if m.Warnings != nil {
+		warnings = m.Warnings
+	}
+	fmt.Fprintf(warnings, "WARNING: could not remove the credentials of profile '%s' from the %s credential store (%v). %s\n",
+		alias, at.store, err, remaining)
 }
 
 func (m *ProfileManager) loadConfiguration() error {
@@ -314,6 +482,14 @@ func (m *ProfileManager) loadConfiguration() error {
 
 	if config.Profiles == nil {
 		config.Profiles = make(map[string]*Profile)
+	}
+
+	for alias, profile := range config.Profiles {
+		if profile == nil || profile.Credentials == nil {
+			continue
+		}
+		at, _ := profile.Credentials.placement(alias)
+		profile.Credentials.profile = &profileBinding{alias: alias, configDir: m.configDir(), persisted: at}
 	}
 
 	m.Configuration = &config
