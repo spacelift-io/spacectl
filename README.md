@@ -342,6 +342,50 @@ spacectl profile login my-account
 
 When `SPACELIFT_CONFIG_DIR` is set it takes precedence over `${HOME}/.spacelift`; otherwise the default location is used.
 
+#### Keeping profile credentials in the OS keyring
+
+By default, `spacectl profile login` writes a profile's secret to `config.json` in plain text, so anyone who gets a copy of that file can use the profile. To keep the secret in your operating system's credential store, log in with the `keyring` credential store:
+
+```bash
+spacectl profile login --credential-store keyring my-account
+```
+
+The secret is the API token, the GitHub token, or the API key secret, depending on the login method. `spacectl` stores it as one keyring entry with the service `spacectl` and the account `<endpoint host>/<alias>`. `config.json` keeps the rest of the profile: the type, the endpoint, the API key ID, and `proxy_auth`. Every other command works as before.
+
+The credential store is `file` (the default) or `keyring`. `spacectl profile login` uses the first of these that is set:
+
+1. The `--credential-store` flag.
+2. The `SPACECTL_CREDENTIAL_STORE` environment variable.
+3. The store that the profile already uses, when you log in to an existing profile.
+4. `defaultCredentialStore` in `config.json`, which you set by editing the file:
+
+   ```json
+   {
+     "defaultCredentialStore": "keyring",
+     "currentProfileAlias": "my-account",
+     "profiles": {}
+   }
+   ```
+
+The setting applies only when you log in. To move an existing profile to the keyring, log in to it again with the flag or the environment variable. To move a profile back, log in with `--credential-store file`, which writes the secret to `config.json` and deletes the keyring entry. `spacectl profile logout` deletes the keyring entry, and `spacectl profile list` shows the store of each profile.
+
+If the keyring is not available, the login fails before you authenticate. `spacectl` never falls back to plain text.
+
+| Platform | Credential store | Notes |
+| --- | --- | --- |
+| macOS | Login Keychain | The secret can be about 2900 bytes at most. Any process that runs as your user can read the entry without a prompt. |
+| Windows | Credential Manager | The secret can be 2560 bytes at most. |
+| Linux | Secret Service over D-Bus (GNOME Keyring, KWallet) | Not available on headless machines, in containers, or in most CI. |
+
+The keyring has these limits:
+
+- Your operating system login protects the entry. The entry is not bound to the machine's hardware, and other processes that run as your user can read it.
+- A secret that is too large for the platform fails the login. Log in with `--credential-store file` in that case.
+- Credentials from environment variables are not affected.
+- A version of `spacectl` without this feature cannot use a keyring profile. If that version rewrites `config.json`, for example through `spacectl profile select`, the profile loses its `credential_store` field. Log in to the profile again with a current version to repair it.
+- Two config directories that each hold a keyring profile with the same alias and endpoint share one keyring entry.
+- If you delete `config.json` by hand, the keyring entries stay behind.
+
 ### Custom TLS configuration
 
 If your Spacelift endpoint is served behind a custom or internal CA, `spacectl` needs to trust that CA to establish a TLS connection. This usually works out of the box on a workstation where the certificate is installed in the OS trust store, but not in minimal environments that only ship the public CA bundle, where the same command fails with a TLS verification error.
