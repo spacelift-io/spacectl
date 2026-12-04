@@ -217,6 +217,10 @@ func (m *ProfileManager) Delete(profileAlias string) error {
 		return fmt.Errorf("no profile named '%s' exists", profileAlias)
 	}
 
+	if m.Configuration.CurrentProfileAlias == profileAlias {
+		m.Configuration.CurrentProfileAlias = ""
+	}
+
 	delete(m.Configuration.Profiles, profileAlias)
 	return m.writeConfigurationToFile()
 }
