@@ -434,6 +434,16 @@ func TestProfileManager(t *testing.T) {
 				gomega.Expect(current).To(gomega.BeNil())
 			})
 
+			g.It("removes the current profile alias from the saved configuration", func() {
+				gomega.Expect(manager.Create(createValidProfile("profile1"))).To(gomega.Succeed())
+
+				gomega.Expect(manager.Delete("profile1")).To(gomega.Succeed())
+
+				reloaded, err := session.NewProfileManager(profilesDirectory)
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				gomega.Expect(reloaded.Configuration.CurrentProfileAlias).To(gomega.BeEmpty())
+			})
+
 			g.It("does not unset profile if it is not the current profile", func() {
 				gomega.Expect(manager.Create(createValidProfile("profile1"))).To(gomega.Succeed())
 				gomega.Expect(manager.Create(createValidProfile("profile2"))).To(gomega.Succeed())
