@@ -16,6 +16,7 @@ type profileListOutput struct {
 	Alias    string `json:"alias"`
 	Endpoint string `json:"endpoint"`
 	Type     string `json:"type"`
+	Store    string `json:"credentialStore"`
 }
 
 func listCommand() *cli.Command {
@@ -51,13 +52,14 @@ func listCommand() *cli.Command {
 
 			switch outputFormat {
 			case cmd.OutputFormatTable:
-				tableData := [][]string{{"Current", "Alias", "Endpoint", "Type"}}
+				tableData := [][]string{{"Current", "Alias", "Endpoint", "Type", "Store"}}
 				for _, profile := range profiles {
 					tableData = append(tableData, []string{
 						getCurrentProfileString(profile, currentProfile),
 						profile.Alias,
 						profile.Credentials.Endpoint,
 						profile.Credentials.Type.String(),
+						string(profile.Credentials.Store()),
 					})
 				}
 
@@ -72,6 +74,7 @@ func listCommand() *cli.Command {
 						Alias:    profile.Alias,
 						Endpoint: profile.Credentials.Endpoint,
 						Type:     profile.Credentials.Type.String(),
+						Store:    string(profile.Credentials.Store()),
 					})
 				}
 

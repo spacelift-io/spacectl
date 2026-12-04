@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pterm/pterm"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
@@ -224,4 +226,39 @@ func TestLogoutRemovesTheKeyringEntry(t *testing.T) {
 	profile, err := reloaded.Get("target")
 	require.NoError(t, err)
 	require.Nil(t, profile)
+}
+
+// TestListShowsTheCredentialStore also covers that listing profiles works while the keyring
+// is unavailable: the store is metadata, and reading it must not need the secret.
+func TestListShowsTheCredentialStore(t *testing.T) {
+	setupCredentialStoreLogin(t)
+	server := newProxyAuthLoginServer(t, methodAPI, "", http.StatusOK)
+	require.NoError(t, runLogin(server, methodAPI, "--credential-store", "keyring", "target"))
+	breakKeyring(t, errors.New("keyring must not be used"))
+
+	t.Run("json", func(t *testing.T) {
+		var listed []map[string]any
+		output := captureStdout(t, func() {
+			require.NoError(t, Command().Run(context.Background(), []string{"profile", "list", "--output", "json"}))
+		})
+		require.NoError(t, json.Unmarshal([]byte(output), &listed))
+
+		stores := map[string]any{}
+		for _, profile := range listed {
+			stores[profile["alias"].(string)] = profile["credentialStore"]
+		}
+		require.Equal(t, map[string]any{"selected": "file", "target": "keyring"}, stores)
+	})
+
+	t.Run("table", func(t *testing.T) {
+		var output bytes.Buffer
+		pterm.SetDefaultOutput(&output)
+		t.Cleanup(func() { pterm.SetDefaultOutput(os.Stdout) })
+
+		require.NoError(t, Command().Run(context.Background(), []string{"profile", "list", "--no-color"}))
+
+		require.Regexp(t, `Type\s+│\s+Store`, output.String())
+		require.Regexp(t, `target.*API Key\s+│\s+keyring`, output.String())
+		require.Regexp(t, `selected.*API Token\s+│\s+file`, output.String())
+	})
 }
