@@ -17,15 +17,11 @@ import (
 	"github.com/spacelift-io/spacectl/client/session"
 )
 
-// TestMain replaces the OS keyring with go-keyring's in-memory one, so that no test in this
-// package can read or write a developer's real credential store.
 func TestMain(m *testing.M) {
 	keyring.MockInit()
 	os.Exit(m.Run())
 }
 
-// setupCredentialStoreLogin prepares a login to "target" next to an existing, selected file
-// profile, with an empty in-memory keyring.
 func setupCredentialStoreLogin(t *testing.T) {
 	t.Helper()
 
@@ -35,7 +31,6 @@ func setupCredentialStoreLogin(t *testing.T) {
 	setupProxyAuthLogin(t)
 }
 
-// breakKeyring makes every later keyring call fail with err.
 func breakKeyring(t *testing.T, err error) {
 	t.Helper()
 	keyring.MockInitWithError(err)
@@ -47,7 +42,6 @@ func runLogin(server *proxyAuthLoginServer, method string, args ...string) error
 		append([]string{"profile", "login", "--method", method, "--endpoint", server.URL}, args...))
 }
 
-// keyringAccount is the keyring account of the profile "target" on server.
 func keyringAccount(server *proxyAuthLoginServer) string {
 	return strings.TrimPrefix(server.URL, "http://") + "/target"
 }
@@ -152,8 +146,6 @@ func TestLoginCredentialStoreResolution(t *testing.T) {
 	})
 }
 
-// setDefaultCredentialStore edits config.json the way a user would, since no command sets
-// the default.
 func setDefaultCredentialStore(t *testing.T, store string) {
 	t.Helper()
 
@@ -192,8 +184,6 @@ func TestLoginWithUnavailableKeyringFailsBeforeAuthenticating(t *testing.T) {
 	require.Equal(t, originalConfig, readProxyAuthLoginConfig(t), "a rejected login changed the profile configuration")
 }
 
-// TestPersistAccessCredentialsSecretTooLarge covers a secret that the platform's credential
-// store cannot hold. The size of a Spacelift session token is not guaranteed to fit.
 func TestPersistAccessCredentialsSecretTooLarge(t *testing.T) {
 	setupCredentialStoreLogin(t)
 	originalConfig := readProxyAuthLoginConfig(t)
@@ -228,9 +218,7 @@ func TestLogoutRemovesTheKeyringEntry(t *testing.T) {
 	require.Nil(t, profile)
 }
 
-// TestListShowsTheCredentialStore also covers that listing profiles works while the keyring
-// is unavailable: the store is metadata, and reading it must not need the secret.
-func TestListShowsTheCredentialStore(t *testing.T) {
+func TestListShowsTheCredentialStoreWithoutUsingTheKeyring(t *testing.T) {
 	setupCredentialStoreLogin(t)
 	server := newProxyAuthLoginServer(t, methodAPI, "", http.StatusOK)
 	require.NoError(t, runLogin(server, methodAPI, "--credential-store", "keyring", "target"))

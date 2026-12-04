@@ -56,8 +56,6 @@ func loginAction(ctx context.Context, cliCmd *cli.Command) error {
 		configFile        string
 	)
 
-	// Both checks run before any prompt or browser round trip, so that a login the credential
-	// store would reject fails before the user authenticates.
 	credentialStore, err := manager.ResolveCredentialStore(profileAlias, session.CredentialStore(cliCmd.String(flagCredentialStore.Name)))
 	if err != nil {
 		return err

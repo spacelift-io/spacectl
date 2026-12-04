@@ -134,9 +134,6 @@ func TestConfigureTransport_WithProxyAuth_WrapsTLSTransport(t *testing.T) {
 	assert.Equal(t, uint16(tls.VersionTLS12), inner.TLSClientConfig.MinVersion, "TLS settings must apply underneath proxy auth")
 }
 
-// TestConfigureTransport_KeyringProfileNeedsNoKeyring covers the proxy authentication setup
-// that runs on every invocation. It reads the profile's proxy_auth, never its secret, so it
-// must work while the keyring is unavailable.
 func TestConfigureTransport_KeyringProfileNeedsNoKeyring(t *testing.T) {
 	keyring.MockInitWithError(errors.New("keyring must not be used"))
 	t.Cleanup(keyring.MockInit)

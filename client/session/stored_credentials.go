@@ -77,26 +77,15 @@ type StoredCredentials struct {
 	// CredentialStore is where the secret is kept. Empty means file.
 	CredentialStore CredentialStore `json:"credential_store,omitempty"`
 
-	// profile is set by ProfileManager for credentials it loaded or saved.
-	// Nil for credentials built by hand.
 	profile *profileBinding
 }
 
-// profileBinding ties credentials to the profile that owns them, which is
-// what Session needs to find a secret kept outside config.json.
 type profileBinding struct {
-	alias     string
-	configDir string
+	alias string
 
-	// persisted is where config.json, as last loaded or written, says the
-	// secret is. Session reads from here and ProfileManager cleans up from
-	// here, not from the exported fields: a caller may edit a loaded profile
-	// in place before passing it back to Create.
 	persisted placement
 }
 
-// placement says where a profile's secret is kept. The zero value means in
-// config.json.
 type placement struct {
 	store CredentialStore
 	id    secretID
@@ -113,8 +102,6 @@ func (s *StoredCredentials) Store() CredentialStore {
 	return s.CredentialStore
 }
 
-// secretField returns the field that holds the secret for this credentials
-// type. It is the only code that knows which field that is.
 func (s *StoredCredentials) secretField() *string {
 	if s.Type == CredentialsTypeAPIKey {
 		return &s.KeySecret
@@ -156,9 +143,6 @@ func (s *StoredCredentials) Session(ctx context.Context, client *http.Client) (S
 	}
 }
 
-// unsealed returns a copy of s that holds the secret. A secret already in
-// memory wins, which is how a login validates credentials before saving them.
-// s itself is never modified, so a loaded secret cannot outlive the call.
 func (s *StoredCredentials) unsealed() (StoredCredentials, error) {
 	if s.CredentialStore.isFile() || *s.secretField() != "" {
 		return *s, nil
@@ -169,7 +153,7 @@ func (s *StoredCredentials) unsealed() (StoredCredentials, error) {
 	}
 	alias, at := s.profile.alias, s.profile.persisted
 
-	store, err := at.store.open(s.profile.configDir)
+	store, err := at.store.open()
 	if err != nil {
 		return StoredCredentials{}, fmt.Errorf("profile '%s': %w", alias, err)
 	}
@@ -189,25 +173,17 @@ func (s *StoredCredentials) unsealed() (StoredCredentials, error) {
 	return unsealed, nil
 }
 
-// secretID derives the address of these credentials' secret under alias. The
-// address is still usable when the endpoint has no host: nothing is stored
-// under it, so reads report that the credentials are missing.
-func (s *StoredCredentials) secretID(alias string) (secretID, error) {
+func (s *StoredCredentials) secretID(alias string) secretID {
 	id := secretID{Alias: alias}
 	if endpoint, err := url.Parse(s.Endpoint); err == nil {
 		id.Host = strings.ToLower(endpoint.Host)
 	}
-	if id.Host == "" {
-		return id, fmt.Errorf("endpoint %q has no host to name the stored credentials by", s.Endpoint)
-	}
-	return id, nil
+	return id
 }
 
-// placement derives where these credentials keep their secret under alias.
-func (s *StoredCredentials) placement(alias string) (placement, error) {
+func (s *StoredCredentials) placement(alias string) placement {
 	if s.CredentialStore.isFile() {
-		return placement{}, nil
+		return placement{}
 	}
-	id, err := s.secretID(alias)
-	return placement{store: s.CredentialStore, id: id}, err
+	return placement{store: s.CredentialStore, id: s.secretID(alias)}
 }

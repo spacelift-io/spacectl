@@ -29,25 +29,14 @@ const (
 // selects the credential store for `spacectl profile login`.
 const EnvSpacectlCredentialStore = "SPACECTL_CREDENTIAL_STORE" // #nosec G101
 
-// externalStores lists every store that keeps the secret outside config.json.
-// The file store is not in it: its secret is a field of the profile.
-//
-// A factory receives the config directory because a store may keep its own
-// files next to config.json.
-var externalStores = map[CredentialStore]func(configDir string) secretStore{
-	CredentialStoreKeyring: func(string) secretStore { return osKeyring{} },
+var externalStores = map[CredentialStore]secretStore{
+	CredentialStoreKeyring: osKeyring{},
 }
 
-// secretStore holds one secret per profile outside config.json.
 type secretStore interface {
-	// get returns errSecretNotFound when there is no secret for id.
 	get(id secretID) (string, error)
-	// set creates or overwrites the secret. It returns errSecretTooBig when
-	// the store cannot hold a secret of this size.
 	set(id secretID, secret string) error
-	// remove deletes the secret. A missing secret is not an error.
 	remove(id secretID) error
-	// describe names the entry so that a person can find it by hand.
 	describe(id secretID) string
 }
 
@@ -56,11 +45,8 @@ var (
 	errSecretTooBig   = errors.New("secret is too large for this credential store")
 )
 
-// secretID addresses one profile's secret in an external store.
 type secretID struct {
-	// Host is the host of the profile's endpoint, lower-cased, port included.
-	Host string
-	// Alias is the profile alias.
+	Host  string
 	Alias string
 }
 
@@ -78,9 +64,8 @@ func CredentialStores() []CredentialStore {
 
 func (c CredentialStore) isFile() bool { return c == "" || c == CredentialStoreFile }
 
-// open returns the external store named c. Callers check isFile first.
-func (c CredentialStore) open(configDir string) (secretStore, error) {
-	factory, ok := externalStores[c]
+func (c CredentialStore) open() (secretStore, error) {
+	store, ok := externalStores[c]
 	if !ok {
 		names := make([]string, 0, len(externalStores)+1)
 		for _, store := range CredentialStores() {
@@ -88,13 +73,13 @@ func (c CredentialStore) open(configDir string) (secretStore, error) {
 		}
 		return nil, fmt.Errorf("unknown credential store %q (supported: %s)", string(c), strings.Join(names, ", "))
 	}
-	return factory(configDir), nil
+	return store, nil
 }
 
 func (c CredentialStore) validate() error {
 	if c.isFile() {
 		return nil
 	}
-	_, err := c.open("")
+	_, err := c.open()
 	return err
 }

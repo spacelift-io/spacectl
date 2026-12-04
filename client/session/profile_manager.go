@@ -212,12 +212,15 @@ func (m *ProfileManager) Create(profile *Profile) error {
 	previous, alreadyExists := m.Configuration.Profiles[profile.Alias]
 	oldAt := persistedPlacement(previous)
 
-	newAt, err := creds.placement(profile.Alias)
-	if err != nil {
-		return err
+	newAt := creds.placement(profile.Alias)
+	if !newAt.inline() && newAt.id.Host == "" {
+		return fmt.Errorf("endpoint %q has no host to name the stored credentials by", creds.Endpoint)
 	}
 
-	var store secretStore
+	var (
+		store secretStore
+		err   error
+	)
 	switch {
 	case newAt.inline():
 		if !oldAt.inline() && secret == "" {
@@ -225,7 +228,7 @@ func (m *ProfileManager) Create(profile *Profile) error {
 				profile.Alias, CredentialStoreFile, CredentialStoreFile, profile.Alias)
 		}
 	case secret != "":
-		if store, err = newAt.store.open(m.configDir()); err != nil {
+		if store, err = newAt.store.open(); err != nil {
 			return err
 		}
 		if err := store.set(newAt.id, secret); err != nil {
@@ -250,18 +253,17 @@ func (m *ProfileManager) Create(profile *Profile) error {
 		} else {
 			delete(m.Configuration.Profiles, profile.Alias)
 		}
-		// An entry the profile already used is left alone: it holds the new,
-		// validated secret, and the profile on disk still points at it.
-		if store != nil && newAt != oldAt {
-			m.forget(profile.Alias, newAt)
+		wroteEntryNoSavedProfileUses := store != nil && newAt != oldAt
+		if wroteEntryNoSavedProfileUses {
+			m.removeBestEffort(profile.Alias, newAt)
 		}
 		return err
 	}
 
-	creds.profile = &profileBinding{alias: profile.Alias, configDir: m.configDir(), persisted: newAt}
+	creds.profile = &profileBinding{alias: profile.Alias, persisted: newAt}
 
 	if !oldAt.inline() && oldAt != newAt {
-		m.forget(profile.Alias, oldAt)
+		m.removeBestEffort(profile.Alias, oldAt)
 	}
 
 	return nil
@@ -291,7 +293,7 @@ func (m *ProfileManager) Delete(profileAlias string) error {
 	}
 
 	if at := persistedPlacement(profile); !at.inline() {
-		m.forget(profileAlias, at)
+		m.removeBestEffort(profileAlias, at)
 	}
 
 	return nil
@@ -327,15 +329,14 @@ func (m *ProfileManager) ProbeCredentialStore(profileAlias string, store Credent
 		return nil
 	}
 
-	external, err := store.open(m.configDir())
+	external, err := store.open()
 	if err != nil {
 		return err
 	}
 
-	// A new profile has no endpoint yet. Any account answers the question.
 	id := secretID{Alias: profileAlias}
 	if existing := m.Configuration.Profiles[profileAlias]; existing != nil && existing.Credentials != nil {
-		id, _ = existing.Credentials.secretID(profileAlias)
+		id = existing.Credentials.secretID(profileAlias)
 	}
 
 	if _, err := external.get(id); err != nil && !errors.Is(err, errSecretNotFound) {
@@ -415,8 +416,6 @@ func validateAPIKeyCredentials(profile *Profile) error {
 	return nil
 }
 
-// missingInlineSecret reports whether credentials that keep their secret in the configuration
-// have none. For any other credential store, Create decides whether a secret is needed.
 func missingInlineSecret(creds *StoredCredentials) bool {
 	return creds.CredentialStore.isFile() && *creds.secretField() == ""
 }
@@ -437,16 +436,9 @@ func storeError(alias string, store CredentialStore, secret string, err error) e
 		alias, store, err, CredentialStoreFile)
 }
 
-func (m *ProfileManager) configDir() string {
-	return filepath.Dir(m.ConfigurationFile)
-}
-
-// forget removes the secret at a placement that no profile uses any more. Failing to is not an
-// error, or a profile could never be removed from a machine whose credential store has stopped
-// working.
-func (m *ProfileManager) forget(alias string, at placement) {
+func (m *ProfileManager) removeBestEffort(alias string, at placement) {
 	remaining := "An entry may remain."
-	store, err := at.store.open(m.configDir())
+	store, err := at.store.open()
 	if err == nil {
 		remaining = fmt.Sprintf("An entry may remain: %s.", store.describe(at.id))
 		err = store.remove(at.id)
@@ -488,8 +480,7 @@ func (m *ProfileManager) loadConfiguration() error {
 		if profile == nil || profile.Credentials == nil {
 			continue
 		}
-		at, _ := profile.Credentials.placement(alias)
-		profile.Credentials.profile = &profileBinding{alias: alias, configDir: m.configDir(), persisted: at}
+		profile.Credentials.profile = &profileBinding{alias: alias, persisted: profile.Credentials.placement(alias)}
 	}
 
 	m.Configuration = &config

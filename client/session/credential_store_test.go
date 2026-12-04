@@ -22,14 +22,11 @@ const (
 	keyringAccount  = "unicorn.app.spacelift.io:8443/work"
 )
 
-// TestMain replaces the OS keyring with go-keyring's in-memory one, so that no test in this
-// package can read or write a developer's real credential store.
 func TestMain(m *testing.M) {
 	keyring.MockInit()
 	os.Exit(m.Run())
 }
 
-// useKeyring gives a test an empty in-memory keyring.
 func useKeyring(t *testing.T) {
 	t.Helper()
 	keyring.MockInit()
@@ -321,7 +318,6 @@ func TestCreateFailsWithoutWritingPlainTextWhenTheKeyringRefuses(t *testing.T) {
 }
 
 func TestCreateWhenTheConfigFileCannotBeWritten(t *testing.T) {
-	// A directory in place of the config file makes every write fail.
 	breakConfigFile := func(t *testing.T, manager *session.ProfileManager) {
 		t.Helper()
 		manager.ConfigurationFile = filepath.Join(filepath.Dir(manager.ConfigurationFile), "unwritable")
@@ -431,9 +427,6 @@ func TestSessionFromHandBuiltKeyringCredentials(t *testing.T) {
 	})
 }
 
-// TestMetadataReadersNeverUseTheKeyring covers everything that reads a profile without needing
-// its secret, such as `profile list` and the proxy authentication setup that runs on every
-// invocation. None of it may depend on the keyring being reachable.
 func TestMetadataReadersNeverUseTheKeyring(t *testing.T) {
 	g := gomega.NewWithT(t)
 	useKeyring(t)
@@ -495,7 +488,6 @@ func TestStoredCredentialsNeverEncodeTheSecretOfANonFileStore(t *testing.T) {
 	}
 }
 
-// legacyConfig is a config file as spacectl wrote it before credential stores existed.
 const legacyConfig = `{
   "currentProfileAlias": "work",
   "profiles": {
@@ -634,8 +626,6 @@ func TestProbeCredentialStore(t *testing.T) {
 	})
 }
 
-// TestProfileFromANewerCredentialStore covers a config file that names a store this version
-// does not know. Only what needs that profile's secret may fail.
 func TestProfileFromANewerCredentialStore(t *testing.T) {
 	g := gomega.NewWithT(t)
 	useKeyring(t)
