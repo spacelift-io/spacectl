@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 
 	"github.com/spacelift-io/spacectl/client/session"
 )
@@ -130,6 +132,38 @@ func TestConfigureTransport_WithProxyAuth_WrapsTLSTransport(t *testing.T) {
 	inner, ok := proxy.Base().(*http.Transport)
 	require.True(t, ok, "expected *http.Transport inside the proxy auth wrapper, got %T", proxy.Base())
 	assert.Equal(t, uint16(tls.VersionTLS12), inner.TLSClientConfig.MinVersion, "TLS settings must apply underneath proxy auth")
+}
+
+// TestConfigureTransport_KeyringProfileNeedsNoKeyring covers the proxy authentication setup
+// that runs on every invocation. It reads the profile's proxy_auth, never its secret, so it
+// must work while the keyring is unavailable.
+func TestConfigureTransport_KeyringProfileNeedsNoKeyring(t *testing.T) {
+	keyring.MockInitWithError(errors.New("keyring must not be used"))
+	t.Cleanup(keyring.MockInit)
+
+	configFile := writeTestProfile(t, nil)
+	config, err := json.Marshal(map[string]interface{}{
+		"currentProfileAlias": "test",
+		"profiles": map[string]*session.Profile{
+			"test": {
+				Alias: "test",
+				Credentials: &session.StoredCredentials{
+					Type:            session.CredentialsTypeAPIToken,
+					Endpoint:        "https://spacelift.example.com",
+					CredentialStore: session.CredentialStoreKeyring,
+					ProxyAuth:       &session.ProxyAuthConfig{Command: []string{fakeCommandPath(t), "--cached"}},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(configFile, config, 0o600))
+
+	httpClient := &http.Client{}
+	require.NoError(t, configureTransport(httpClient))
+
+	_, ok := httpClient.Transport.(*ProxyAuthTransport)
+	assert.True(t, ok, "expected proxy auth from the keyring profile, got %T", httpClient.Transport)
 }
 
 func TestConfigureTransport_RelativeCommandIsAnError(t *testing.T) {
