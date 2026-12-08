@@ -1,8 +1,13 @@
 package internal
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
+	"errors"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 
@@ -399,5 +404,55 @@ func TestGetIgnoreMatcherFnWithProjectRoot(t *testing.T) {
 		result := matchFn(filePath)
 		assert.Equal(t, shouldInclude, result,
 			"File %q: expected included=%v, got included=%v", filePath, shouldInclude, result)
+	}
+}
+
+func TestGetIgnoreMatcherFnArchivesCurrentProjectRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("modules", 0o755))
+	for name, content := range map[string]string{
+		"main.tf":              "terraform {}",
+		"modules/variables.tf": `variable "name" {}`,
+		".gitignore":           "*.tmp\n",
+		"build.tmp":            "temporary build output",
+	} {
+		require.NoError(t, os.WriteFile(name, []byte(content), 0o600))
+	}
+
+	for name, root := range map[string]string{
+		"repo-root flag":     "",
+		"explicit repo root": ".",
+	} {
+		t.Run(name, func(t *testing.T) {
+			match, err := GetIgnoreMatcherFn(t.Context(), &root, []string{".gitignore"}, false)
+			require.NoError(t, err)
+
+			archivePath := filepath.Join(t.TempDir(), "workspace.tar.gz")
+			tgz := *archiver.DefaultTarGz
+			tgz.ForceArchiveImplicitTopLevelFolder = true
+			tgz.MatchFn = match
+			require.NoError(t, tgz.Archive([]string{"."}, archivePath))
+
+			f, err := os.Open(archivePath)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, f.Close()) })
+			reader, err := gzip.NewReader(f)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+			files := []string{}
+			tarReader := tar.NewReader(reader)
+			for {
+				entry, err := tarReader.Next()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				require.NoError(t, err)
+				if entry.Typeflag == tar.TypeReg {
+					files = append(files, path.Base(entry.Name))
+				}
+			}
+			assert.ElementsMatch(t, []string{".gitignore", "main.tf", "variables.tf"}, files)
+		})
 	}
 }
