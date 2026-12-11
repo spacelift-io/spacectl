@@ -52,7 +52,8 @@ type IgnoreMatcherFn func(filePath string) bool
 func GetIgnoreMatcherFn(ctx context.Context, projectRoot *string, ignoreFiles []string, withGitDir bool) (IgnoreMatcherFn, error) {
 	baseDir := "."
 	if projectRoot != nil {
-		baseDir = *projectRoot
+		// The CLI reports the Git repository root as an empty relative path.
+		baseDir = filepath.Clean(*projectRoot)
 	}
 
 	ignoreFilesByDir, err := discoverIgnoreFiles(baseDir, ignoreFiles)
@@ -155,6 +156,10 @@ func isWithinProjectRoot(projectRoot, filePath string) bool {
 			return false
 		}
 		return filePath == absRoot || strings.HasPrefix(filePath, absRoot+string(filepath.Separator))
+	}
+
+	if rootPath == "." {
+		return filepath.IsLocal(filePath)
 	}
 
 	return filePath == rootPath || strings.HasPrefix(filePath, rootPath+string(filepath.Separator))
