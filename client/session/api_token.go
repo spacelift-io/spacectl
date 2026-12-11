@@ -31,6 +31,10 @@ func FromAPIToken(_ context.Context, client *http.Client) func(string, string) (
 			return nil, fmt.Errorf("unexpected audience: %v", claims.Audience)
 		}
 
+		if claims.ExpiresAt == nil {
+			return nil, errors.New("missing expiry")
+		}
+
 		apiEndpoint := claims.Audience[0]
 		if endpoint != "" {
 			apiEndpoint = endpoint
