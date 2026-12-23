@@ -172,6 +172,20 @@ func parseEnvVariablesForLocalPreview(cliCmd *cli.Command) ([]EnvironmentVariabl
 	return envVars, nil
 }
 
+// targetArg formats a target for TF_CLI_ARGS_plan. Terraform splits that
+// variable like a shell command line, so quotes, spaces and other special
+// characters in a resource address have to be quoted to survive.
+func targetArg(target string) string {
+	// Leave targets the caller has already quoted or escaped alone.
+	alreadyQuoted := strings.HasPrefix(target, "'") || strings.Contains(target, `[\"`)
+
+	if alreadyQuoted || !strings.ContainsAny(target, " \t\r\n\"'\\;&|<>()`") {
+		return "-target=" + target
+	}
+
+	return "-target='" + strings.ReplaceAll(target, "'", `'\''`) + "'"
+}
+
 type LocalPreviewOptions struct {
 	StackID            string
 	EnvironmentVars    []EnvironmentVariable
@@ -197,7 +211,7 @@ func createLocalPreviewRun(
 
 	var val string
 	for _, v := range options.Targets {
-		val = strings.Join([]string{val, "-target=" + v}, " ")
+		val = strings.Join([]string{val, targetArg(v)}, " ")
 	}
 
 	if len(options.Targets) > 0 {
