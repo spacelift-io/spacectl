@@ -132,6 +132,7 @@ func searchAllModules(ctx context.Context, input structs.SearchInput) ([]module,
 	pageInput := structs.SearchInput{
 		First:          graphql.NewInt(maxPageSize),
 		FullTextSearch: input.FullTextSearch,
+		OrderBy:        input.OrderBy,
 	}
 	for {
 		if !fetchAll {
