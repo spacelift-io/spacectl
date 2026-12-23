@@ -414,3 +414,32 @@ func TestGetIgnoreMatcherFnByteOrderMark(t *testing.T) {
 	assert.False(t, matchFn("debug.log"))
 	assert.True(t, matchFn("main.tf"))
 }
+
+func TestGetIgnoreMatcherFnProjectRootParentIgnoreFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	require.NoError(t, os.MkdirAll("infra/prod", 0755)) //nolint: gosec
+	for path, content := range map[string]string{
+		".gitignore":            "*.tfstate\n/infra/prod/build\n",
+		".terraformignore":      "*.zip\n",
+		"infra/.gitignore":      "secret.tfvars\n",
+		"infra/prod/.gitignore": "*.log\n",
+	} {
+		require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+	}
+
+	projectRoot := "infra/prod"
+	matchFn, err := GetIgnoreMatcherFn(context.Background(), &projectRoot, []string{".terraformignore", ".gitignore"}, false)
+	require.NoError(t, err)
+
+	for filePath, shouldInclude := range map[string]bool{
+		"infra/prod/main.tf":           true,
+		"infra/prod/terraform.tfstate": false, // .gitignore of the repository root
+		"infra/prod/build/out.txt":     false, // .gitignore of the repository root
+		"infra/prod/module.zip":        false, // .terraformignore of the repository root
+		"infra/prod/secret.tfvars":     false, // infra/.gitignore
+		"infra/prod/debug.log":         false, // infra/prod/.gitignore
+	} {
+		assert.Equal(t, shouldInclude, matchFn(filePath), "File %q", filePath)
+	}
+}

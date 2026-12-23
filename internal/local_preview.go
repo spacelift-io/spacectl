@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cheggaaa/pb/v3"
@@ -92,32 +93,45 @@ type ignoreFileInfo struct {
 func discoverIgnoreFiles(baseDir string, ignoreFiles []string) ([]ignoreFileInfo, error) {
 	var allIgnoreFiles []ignoreFileInfo
 
+	addIgnoreFile := func(path string) error {
+		ignoreFile, err := compileIgnoreFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("couldn't compile %s file at %s: %w", filepath.Base(path), path, err)
+		}
+		if ignoreFile != nil {
+			allIgnoreFiles = append(allIgnoreFiles, ignoreFileInfo{
+				ignoreFile: ignoreFile,
+				directory:  filepath.Dir(path),
+			})
+		}
+		return nil
+	}
+
 	err := filepath.Walk(baseDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return err
 		}
 
-		for _, ignoreFileName := range ignoreFiles {
-			if info.Name() == ignoreFileName {
-				ignoreFile, compileErr := compileIgnoreFile(path)
-				if compileErr != nil && !os.IsNotExist(compileErr) {
-					return fmt.Errorf("couldn't compile %s file at %s: %w", ignoreFileName, path, compileErr)
-				}
-				if ignoreFile != nil {
-					directory := filepath.Dir(path)
-					allIgnoreFiles = append(allIgnoreFiles, ignoreFileInfo{
-						ignoreFile: ignoreFile,
-						directory:  directory,
-					})
-				}
-				break
-			}
+		if slices.Contains(ignoreFiles, info.Name()) {
+			return addIgnoreFile(path)
 		}
 		return nil
 	})
 
 	if err != nil {
 		return nil, fmt.Errorf("couldn't walk directory tree to find ignore files: %w", err)
+	}
+
+	// Like in git, the ignore files of the parent directories apply too, up to
+	// the current directory, which is the root of the archive.
+	for dir := filepath.Clean(baseDir); dir != "." && filepath.IsLocal(dir); {
+		dir = filepath.Dir(dir)
+
+		for _, ignoreFileName := range ignoreFiles {
+			if err := addIgnoreFile(filepath.Join(dir, ignoreFileName)); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	return allIgnoreFiles, nil
