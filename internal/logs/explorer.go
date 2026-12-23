@@ -29,6 +29,15 @@ type Explorer struct {
 	backoff time.Duration
 }
 
+// reportedTransition identifies a transition that was already handled.
+//
+// The state alone is not enough, a run can enter the same state again, for example after a replan.
+type reportedTransition struct {
+	state     structs.RunState
+	version   int
+	timestamp int
+}
+
 // NewStackExplorer creates a new Explorer for a run belonging to a stack.
 // By default the explorer always tails the logs.
 func NewStackExplorer(stackID, run string, opts ...Option) *Explorer {
@@ -77,7 +86,7 @@ func (e *Explorer) RunFilteredLogs(ctx context.Context) (terminal *structs.RunSt
 //
 // Usually you want to use RunFilteredLogs instead.
 func (e *Explorer) RunFilteredStates(ctx context.Context, sink chan<- string) (*structs.RunStateTransition, error) {
-	reportedStates := make(map[structs.RunState]struct{})
+	reported := make(map[reportedTransition]struct{})
 
 	for {
 		history, err := e.getHistory(ctx)
@@ -85,7 +94,7 @@ func (e *Explorer) RunFilteredStates(ctx context.Context, sink chan<- string) (*
 			return nil, err
 		}
 
-		transition, ok, err := e.processHistory(ctx, sink, history, reportedStates)
+		transition, ok, err := e.processHistory(ctx, sink, history, reported)
 		if err != nil {
 			return nil, err
 		}
@@ -155,15 +164,16 @@ func (e *Explorer) getHistory(ctx context.Context) ([]structs.RunStateTransition
 	return query.Stack.Run.History, nil
 }
 
-func (e *Explorer) processHistory(ctx context.Context, sink chan<- string, history []structs.RunStateTransition, reportedStates map[structs.RunState]struct{}) (*structs.RunStateTransition, bool, error) {
+func (e *Explorer) processHistory(ctx context.Context, sink chan<- string, history []structs.RunStateTransition, reported map[reportedTransition]struct{}) (*structs.RunStateTransition, bool, error) {
 	var transition structs.RunStateTransition
 
 	for _, transition = range slices.Backward(history) {
-		if _, ok := reportedStates[transition.State]; ok {
+		key := reportedTransition{transition.State, transition.StateVersion, transition.Timestamp}
+		if _, ok := reported[key]; ok {
 			continue
 		}
 		e.backoff = 0
-		reportedStates[transition.State] = struct{}{}
+		reported[key] = struct{}{}
 
 		skip, terminal, err := e.processTargetPhase(&transition, sink)
 		if err != nil {
