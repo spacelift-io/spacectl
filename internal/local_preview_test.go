@@ -401,3 +401,16 @@ func TestGetIgnoreMatcherFnWithProjectRoot(t *testing.T) {
 			"File %q: expected included=%v, got included=%v", filePath, shouldInclude, result)
 	}
 }
+
+func TestGetIgnoreMatcherFnByteOrderMark(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	require.NoError(t, os.WriteFile(".gitignore", []byte("\ufeffsecret.env\r\n*.log\r\n"), 0600))
+
+	matchFn, err := GetIgnoreMatcherFn(context.Background(), nil, []string{".gitignore"}, false)
+	require.NoError(t, err)
+
+	assert.False(t, matchFn("secret.env"), "the first rule should apply")
+	assert.False(t, matchFn("debug.log"))
+	assert.True(t, matchFn("main.tf"))
+}
