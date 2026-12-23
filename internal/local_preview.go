@@ -99,7 +99,7 @@ func discoverIgnoreFiles(baseDir string, ignoreFiles []string) ([]ignoreFileInfo
 
 		for _, ignoreFileName := range ignoreFiles {
 			if info.Name() == ignoreFileName {
-				ignoreFile, compileErr := ignore.CompileIgnoreFile(path)
+				ignoreFile, compileErr := compileIgnoreFile(path)
 				if compileErr != nil && !os.IsNotExist(compileErr) {
 					return fmt.Errorf("couldn't compile %s file at %s: %w", ignoreFileName, path, compileErr)
 				}
@@ -121,6 +121,20 @@ func discoverIgnoreFiles(baseDir string, ignoreFiles []string) ([]ignoreFileInfo
 	}
 
 	return allIgnoreFiles, nil
+}
+
+// compileIgnoreFile is ignore.CompileIgnoreFile, except that like git it skips
+// a UTF-8 byte order mark, which would otherwise become part of the first rule.
+func compileIgnoreFile(path string) (*ignore.GitIgnore, error) {
+	// #nosec G304
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	content := strings.TrimPrefix(string(data), "\ufeff")
+
+	return ignore.CompileIgnoreLines(strings.Split(content, "\n")...), nil
 }
 
 func isIgnoredByAnyFile(ignoreFiles []ignoreFileInfo, filePath string) bool {
