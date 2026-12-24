@@ -83,7 +83,7 @@ func listModulesTable(ctx context.Context, search *string, limit *uint) error {
 		First:          first,
 		FullTextSearch: fullTextSearch,
 		OrderBy: &structs.QueryOrder{
-			Field:     "name",
+			Field:     "starred",
 			Direction: "DESC",
 		},
 	}
