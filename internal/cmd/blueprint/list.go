@@ -139,6 +139,7 @@ func searchAllBlueprints(ctx context.Context, input structs.SearchInput) ([]blue
 	pageInput := structs.SearchInput{
 		First:          graphql.NewInt(maxPageSize),
 		FullTextSearch: input.FullTextSearch,
+		OrderBy:        input.OrderBy,
 	}
 	for {
 		if !fetchAll {
