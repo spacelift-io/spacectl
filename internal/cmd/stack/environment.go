@@ -96,7 +96,7 @@ func setVar(ctx context.Context, cliCmd *cli.Command) error {
 		return err
 	}
 
-	description, err := existingVarDescription(ctx, stackID, envName)
+	description, err := existingDescription(ctx, stackID, envName)
 	if err != nil {
 		return err
 	}
@@ -135,10 +135,10 @@ func setVar(ctx context.Context, cliCmd *cli.Command) error {
 	return nil
 }
 
-// existingVarDescription returns the description of an existing variable so
-// setvar can send it back. The API replaces the whole config element, so
-// without this an update would clear the description.
-func existingVarDescription(ctx context.Context, stackID, envName string) (*graphql.String, error) {
+// existingDescription returns the description of an existing variable or
+// mounted file so an update can send it back. The API replaces the whole
+// config element, so without this an update would clear the description.
+func existingDescription(ctx context.Context, stackID, envName string) (*graphql.String, error) {
 	var query struct {
 		Stack *struct {
 			ConfigElement *struct {
@@ -153,7 +153,7 @@ func existingVarDescription(ctx context.Context, stackID, envName string) (*grap
 	}
 
 	if err := authenticated.Client().Query(ctx, &query, variables); err != nil {
-		return nil, errors.Wrap(err, "failed to look up the existing environment variable")
+		return nil, errors.Wrap(err, "failed to look up the existing description")
 	}
 
 	if query.Stack == nil || query.Stack.ConfigElement == nil || query.Stack.ConfigElement.Description == nil {
@@ -344,6 +344,11 @@ func mountFile(ctx context.Context, cliCmd *cli.Command) error {
 		return fmt.Errorf("expected max two arguments to `environment mount` but got %d", nArgs)
 	}
 
+	description, err := existingDescription(ctx, stackID, envName)
+	if err != nil {
+		return err
+	}
+
 	var mutation struct {
 		ConfigElement struct {
 			ID        string     `graphql:"id"`
@@ -355,10 +360,11 @@ func mountFile(ctx context.Context, cliCmd *cli.Command) error {
 	variables := map[string]any{
 		"stack": graphql.ID(stackID),
 		"config": ConfigInput{
-			ID:        graphql.ID(envName),
-			Type:      fileTypeConfig,
-			Value:     graphql.String(base64.StdEncoding.EncodeToString(fileContent)),
-			WriteOnly: graphql.Boolean(cliCmd.Bool(flagEnvironmentWriteOnly.Name)),
+			ID:          graphql.ID(envName),
+			Type:        fileTypeConfig,
+			Value:       graphql.String(base64.StdEncoding.EncodeToString(fileContent)),
+			WriteOnly:   graphql.Boolean(cliCmd.Bool(flagEnvironmentWriteOnly.Name)),
+			Description: description,
 		},
 	}
 
