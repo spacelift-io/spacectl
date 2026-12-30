@@ -418,7 +418,7 @@ func TestGetIgnoreMatcherFnByteOrderMark(t *testing.T) {
 func TestGetIgnoreMatcherFnProjectRootParentIgnoreFiles(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	require.NoError(t, os.MkdirAll("infra/prod", 0755)) //nolint: gosec
+	require.NoError(t, os.MkdirAll("infra/prod", 0755))
 	for path, content := range map[string]string{
 		".gitignore":            "*.tfstate\n/infra/prod/build\n",
 		".terraformignore":      "*.zip\n",
