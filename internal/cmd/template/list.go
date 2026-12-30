@@ -96,6 +96,7 @@ func searchAllTemplates(ctx context.Context, input structs.SearchInput) ([]templ
 	pageInput := structs.SearchInput{
 		First:          new(graphql.Int(maxPageSize)),
 		FullTextSearch: input.FullTextSearch,
+		OrderBy:        input.OrderBy,
 	}
 
 	for {

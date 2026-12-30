@@ -59,7 +59,7 @@ func (c *listCommand) listTable(ctx context.Context, cliCmd *cli.Command, search
 		FullTextSearch: fullTextSearch,
 		OrderBy: &structs.QueryOrder{
 			Field:     "name",
-			Direction: "DESC",
+			Direction: "ASC",
 		},
 	}
 
@@ -126,6 +126,7 @@ func (c *listCommand) searchAllPolicies(ctx context.Context, input structs.Searc
 	pageInput := structs.SearchInput{
 		First:          graphql.NewInt(maxPageSize),
 		FullTextSearch: input.FullTextSearch,
+		OrderBy:        input.OrderBy,
 	}
 	for {
 		if !fetchAll {

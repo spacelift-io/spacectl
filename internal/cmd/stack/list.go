@@ -152,6 +152,7 @@ func searchAllStacks(ctx context.Context, input structs.SearchInput) ([]stack, e
 	pageInput := structs.SearchInput{
 		First:          graphql.NewInt(maxPageSize),
 		FullTextSearch: input.FullTextSearch,
+		OrderBy:        input.OrderBy,
 	}
 	for {
 		if !fetchAll {
